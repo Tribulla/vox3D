@@ -1092,6 +1092,276 @@ static int FractureFrozen( void )
 	return 0;
 }
 
+// A voxel body the test keeps owning (b3FractureDef::keepBody), with its origin at the centre of cell zero.
+typedef struct FractureKept
+{
+	b3BodyId body;
+	b3ShapeId shape;
+	b3VoxelData* data;
+} FractureKept;
+
+static FractureKept FractureMakeKept( b3WorldId worldId, b3BodyType type, b3Pos position, b3Vec3 velocity,
+									  const b3Vec3i* cells, int count, b3FractureMaterialType materialType )
+{
+	b3FractureMaterial material = b3GetFractureMaterial( materialType );
+	FractureKept kept;
+	kept.data = b3CreateVoxelData( cells, count, 1.0f );
+	b3BodyDef bd = b3DefaultBodyDef();
+	bd.type = type;
+	bd.position = position;
+	bd.linearVelocity = velocity;
+	kept.body = b3CreateBody( worldId, &bd );
+	b3ShapeDef sd = b3DefaultShapeDef();
+	sd.density = material.density;
+	kept.shape = b3CreateVoxelShape( kept.body, &sd, kept.data );
+	b3FractureDef def = b3DefaultFractureDef();
+	def.keepBody = true;
+	int bound = b3World_MakeVoxelBodyFracture( worldId, kept.body, material, &def );
+	if ( bound != 1 )
+	{
+		kept.body = b3_nullBodyId;
+	}
+	return kept;
+}
+
+typedef struct FractureRemoved
+{
+	int destroyed; // crushed cells
+	int detached;  // cells in parts that broke off
+	int parts;	   // parts that broke off
+	int stale;	   // reported cells still in the shape (must be 0 unless the body was emptied)
+	int foreign;   // removals reported for another body
+} FractureRemoved;
+
+// Step and total the cells that left the kept body, checking each step that they also left its voxel shape.
+static void FractureStepKept( b3WorldId worldId, const FractureKept* kept, int steps, FractureRemoved* out )
+{
+	for ( int i = 0; i < steps; ++i )
+	{
+		b3World_Step( worldId, 1.0f / 60.0f, 4 );
+		b3FractureRemovals removals = b3World_GetFractureRemovals( worldId );
+		for ( int r = 0; r < removals.count; ++r )
+		{
+			const b3FractureRemoval* removal = removals.removals + r;
+			if ( B3_ID_EQUALS( removal->bodyId, kept->body ) == false )
+			{
+				out->foreign += 1;
+				continue;
+			}
+			if ( removal->detached )
+			{
+				out->detached += removal->cellCount;
+				out->parts += 1;
+			}
+			else
+			{
+				out->destroyed += removal->cellCount;
+			}
+			for ( int k = 0; k < removal->cellCount; ++k )
+			{
+				out->stale += b3VoxelData_IsSolid( kept->data, removal->cells[k] ) ? 1 : 0;
+			}
+		}
+	}
+}
+
+// A kept static wall is carved in place: crushed cells are reported, no bodies are made, and the application's
+// body, shape and voxel data survive.
+static int FractureKeptCarves( void )
+{
+	b3WorldId worldId = FractureMakeWorld( 1 );
+	b3Vec3i cells[20 * 12 * 3];
+	int n = FractureBoxCells( cells, 20, 12, 3, -10, 0, -1 );
+	FractureKept kept = FractureMakeKept( worldId, b3_staticBody, ( b3Pos ){ 0.0f, 0.5f, 0.0f }, b3Vec3_zero, cells, n,
+										  b3_fractureConcrete );
+	ENSURE( B3_IS_NON_NULL( kept.body ) );
+	ENSURE( b3Body_IsValid( kept.body ) );
+	ENSURE( b3World_IsFractureBody( worldId, kept.body ) );
+	ENSURE( b3World_GetFractureVoxelCount( worldId ) == n );
+
+	FractureFireBall( worldId, ( b3Vec3 ){ 0.5f, 6.0f, 8.0f }, ( b3Vec3 ){ 0.0f, 0.0f, -50.0f }, 0.8f, 3000.0f );
+	FractureRemoved removed = { 0 };
+	FractureStepKept( worldId, &kept, 60, &removed );
+
+	DomCollect c;
+	CollectAll( worldId, &c );
+	int lost = removed.destroyed + removed.detached;
+	printf( "    kept carve: %d destroyed, %d detached in %d parts, %d bodies\n", removed.destroyed, removed.detached,
+			removed.parts, c.count );
+	ENSURE( removed.destroyed > 0 );
+	ENSURE( removed.stale == 0 && removed.foreign == 0 );
+	ENSURE( b3Body_IsValid( kept.body ) && b3Shape_IsValid( kept.shape ) ); // the same body and shape
+	ENSURE( b3Body_GetType( kept.body ) == b3_staticBody );
+	ENSURE( b3World_IsFractureBody( worldId, kept.body ) );
+	ENSURE( c.count == 2 ); // the wall and the ball: nothing was spawned
+	ENSURE( b3VoxelData_GetCellCount( kept.data ) == n - lost );
+	ENSURE( b3World_GetFractureVoxelCount( worldId ) == n - lost );
+	ENSURE( b3World_GetFractureBodyCount( worldId ) == 1 );
+	b3DestroyWorld( worldId );
+	b3DestroyVoxelData( kept.data );
+	return 0;
+}
+
+// A kept body thrown into a wall breaks apart: the parts are reported with their velocity instead of becoming bodies.
+static int FractureKeptBreaks( void )
+{
+	b3WorldId worldId = FractureMakeWorld( 1 );
+	FractureMakeGround( worldId );
+	b3BodyDef bd = b3DefaultBodyDef();
+	bd.position = ( b3Pos ){ 0.0f, 6.0f, -2.0f };
+	b3BodyId wall = b3CreateBody( worldId, &bd );
+	b3ShapeDef sd = b3DefaultShapeDef();
+	b3BoxHull wh = b3MakeBoxHull( 10.0f, 6.0f, 1.0f );
+	b3CreateHullShape( wall, &sd, &wh.base );
+
+	b3Vec3i cells[6 * 6 * 6];
+	int n = FractureBoxCells( cells, 6, 6, 6, 0, 0, 0 );
+	FractureKept kept = FractureMakeKept( worldId, b3_dynamicBody, ( b3Pos ){ -2.5f, 3.5f, 4.5f },
+										  ( b3Vec3 ){ 0.0f, 0.0f, -60.0f }, cells, n, b3_fractureConcrete );
+	ENSURE( B3_IS_NON_NULL( kept.body ) );
+
+	FractureRemoved removed = { 0 };
+	float fastest = 0.0f;
+	for ( int i = 0; i < 60; ++i )
+	{
+		FractureStepKept( worldId, &kept, 1, &removed );
+		b3FractureRemovals removals = b3World_GetFractureRemovals( worldId );
+		for ( int r = 0; r < removals.count; ++r )
+		{
+			fastest = b3MaxFloat( fastest, b3Length( removals.removals[r].linearVelocity ) );
+		}
+	}
+
+	DomCollect c;
+	CollectAll( worldId, &c );
+	printf( "    kept break: %d destroyed, %d detached in %d parts, fastest %.1f m/s, %d bodies\n", removed.destroyed,
+			removed.detached, removed.parts, fastest, c.count );
+	ENSURE( removed.destroyed + removed.detached > 0 );
+	ENSURE( removed.stale == 0 && removed.foreign == 0 );
+	ENSURE( fastest < 61.0f ); // parts never outrun the body that broke
+	ENSURE( b3Body_IsValid( kept.body ) );
+	ENSURE( b3Body_GetType( kept.body ) == b3_dynamicBody );
+	ENSURE( c.count == 3 ); // ground, wall and the kept body
+	ENSURE( b3VoxelData_GetCellCount( kept.data ) == n - removed.destroyed - removed.detached );
+	ENSURE( FractureBounded( worldId ) );
+	b3DestroyWorld( worldId );
+	b3DestroyVoxelData( kept.data );
+	return 0;
+}
+
+// A kept body may have joints: it is never replaced, so they stay valid.
+static int FractureKeptJoints( void )
+{
+	b3WorldId worldId = FractureMakeWorld( 1 );
+	b3Vec3i cells[27];
+	int n = FractureBoxCells( cells, 3, 3, 3, 0, 0, 0 );
+	b3VoxelData* data = b3CreateVoxelData( cells, n, 1.0f );
+	b3BodyDef bd = b3DefaultBodyDef();
+	bd.type = b3_dynamicBody;
+	b3BodyId body = b3CreateBody( worldId, &bd );
+	b3ShapeDef sd = b3DefaultShapeDef();
+	b3CreateVoxelShape( body, &sd, data );
+	bd.type = b3_staticBody;
+	bd.position = ( b3Pos ){ 0.0f, 5.0f, 0.0f };
+	b3BodyId anchor = b3CreateBody( worldId, &bd );
+	b3DistanceJointDef jd = b3DefaultDistanceJointDef();
+	jd.base.bodyIdA = anchor;
+	jd.base.bodyIdB = body;
+	jd.length = 5.0f;
+	b3JointId joint = b3CreateDistanceJoint( worldId, &jd );
+
+	// Replacing the body would orphan the joint, so a plain conversion refuses. Keeping it is fine.
+	ENSURE( b3World_MakeVoxelBodyFracture( worldId, body, b3GetFractureMaterial( b3_fractureStone ), NULL ) == 0 );
+	b3FractureDef def = b3DefaultFractureDef();
+	def.keepBody = true;
+	ENSURE( b3World_MakeVoxelBodyFracture( worldId, body, b3GetFractureMaterial( b3_fractureStone ), &def ) == 1 );
+	ENSURE( b3World_MakeVoxelBodyFracture( worldId, body, b3GetFractureMaterial( b3_fractureStone ), &def ) == 0 );
+	FractureStepN( worldId, 30 );
+	ENSURE( b3Body_IsValid( body ) && b3Joint_IsValid( joint ) );
+	ENSURE( b3World_IsFractureBody( worldId, body ) );
+	b3DestroyWorld( worldId );
+	b3DestroyVoxelData( data );
+	return 0;
+}
+
+// The application's own edits to a kept shape are tracked, and releasing the body leaves it intact.
+static int FractureKeptEdits( void )
+{
+	b3WorldId worldId = FractureMakeWorld( 1 );
+	b3Vec3i cells[4 * 4 * 4];
+	int n = FractureBoxCells( cells, 4, 4, 4, 0, 0, 0 );
+	FractureKept kept =
+		FractureMakeKept( worldId, b3_staticBody, ( b3Pos ){ 0.0f, 0.5f, 0.0f }, b3Vec3_zero, cells, n, b3_fractureStone );
+	ENSURE( B3_IS_NON_NULL( kept.body ) );
+
+	// a column outside the current bounds, one cell twice, and one cell already there
+	b3Vec3i added[6] = { { 0, 4, 0 }, { 0, 5, 0 }, { 0, 6, 0 }, { 0, 6, 0 }, { -3, 0, 0 }, { 1, 1, 1 } };
+	b3VoxelShape_AddCells( kept.shape, added, NULL, 6 );
+	b3World_UpdateFractureVoxels( worldId, kept.body, added, 6, NULL, 0 );
+	ENSURE( b3VoxelData_GetCellCount( kept.data ) == n + 4 );
+	ENSURE( b3World_GetFractureVoxelCount( worldId ) == n + 4 );
+
+	b3Vec3i removedCells[3] = { { 0, 6, 0 }, { 2, 2, 2 }, { 9, 9, 9 } };
+	b3VoxelShape_RemoveCells( kept.shape, removedCells, 3 );
+	b3World_UpdateFractureVoxels( worldId, kept.body, NULL, 0, removedCells, 3 );
+	ENSURE( b3VoxelData_GetCellCount( kept.data ) == n + 2 );
+	ENSURE( b3World_GetFractureVoxelCount( worldId ) == n + 2 );
+
+	// The grown column takes damage like the rest: a shot at it carves cells that were never part of the original.
+	FractureFireBall( worldId, ( b3Vec3 ){ 0.0f, 6.0f, 8.0f }, ( b3Vec3 ){ 0.0f, 0.0f, -60.0f }, 0.5f, 7800.0f );
+	FractureRemoved removed = { 0 };
+	FractureStepKept( worldId, &kept, 40, &removed );
+	printf( "    kept edits: shot at the added column destroyed %d, detached %d\n", removed.destroyed, removed.detached );
+	ENSURE( removed.destroyed + removed.detached > 0 );
+	ENSURE( removed.stale == 0 );
+	int left = n + 2 - removed.destroyed - removed.detached;
+	ENSURE( b3VoxelData_GetCellCount( kept.data ) == left );
+	ENSURE( b3World_GetFractureVoxelCount( worldId ) == left );
+
+	// Releasing forgets the body, but it keeps its shape and cells.
+	b3World_RemoveVoxelBodyFracture( worldId, kept.body );
+	ENSURE( b3World_IsFractureBody( worldId, kept.body ) == false );
+	ENSURE( b3World_GetFractureVoxelCount( worldId ) == 0 );
+	ENSURE( b3Body_IsValid( kept.body ) && b3Shape_IsValid( kept.shape ) );
+	ENSURE( b3VoxelData_GetCellCount( kept.data ) == left );
+	FractureStepN( worldId, 10 );
+	ENSURE( b3World_GetFractureRemovals( worldId ).count == 0 );
+	b3DestroyWorld( worldId );
+	b3DestroyVoxelData( kept.data );
+	return 0;
+}
+
+// A kept body crushed completely is released, keeps one cell in its shape (a voxel shape is never empty) and
+// still exists: what happens to it is the application's decision.
+static int FractureKeptEmptied( void )
+{
+	b3WorldId worldId = FractureMakeWorld( 1 );
+	b3FractureTuning tuning = b3World_GetFractureTuning( worldId );
+	tuning.maxCrushFraction = 1.0f;
+	tuning.debrisFraction = 0.0f;
+	b3World_SetFractureTuning( worldId, tuning );
+	b3Vec3i cells[8];
+	int n = FractureBoxCells( cells, 2, 2, 2, 0, 0, 0 );
+	FractureKept kept =
+		FractureMakeKept( worldId, b3_staticBody, ( b3Pos ){ 0.0f, 0.5f, 0.0f }, b3Vec3_zero, cells, n, b3_fractureGlass );
+	ENSURE( B3_IS_NON_NULL( kept.body ) );
+
+	FractureFireBall( worldId, ( b3Vec3 ){ 0.5f, 1.0f, 8.0f }, ( b3Vec3 ){ 0.0f, 0.0f, -40.0f }, 1.5f, 7800.0f );
+	FractureRemoved removed = { 0 };
+	FractureStepKept( worldId, &kept, 40, &removed );
+	printf( "    kept emptied: %d destroyed, %d detached, %d still in the shape\n", removed.destroyed, removed.detached,
+			removed.stale );
+	ENSURE( removed.destroyed + removed.detached == n );			// everything is reported
+	ENSURE( removed.stale == 1 );									// one cell stays in the shape
+	ENSURE( b3VoxelData_GetCellCount( kept.data ) == 1 );
+	ENSURE( b3Body_IsValid( kept.body ) && b3Shape_IsValid( kept.shape ) );
+	ENSURE( b3World_IsFractureBody( worldId, kept.body ) == false ); // released
+	ENSURE( b3World_GetFractureBodyCount( worldId ) == 0 );
+	b3DestroyWorld( worldId );
+	b3DestroyVoxelData( kept.data );
+	return 0;
+}
+
 int FractureTest( void )
 {
 	RUN_SUBTEST( FractureSmashesWall );
@@ -1123,5 +1393,10 @@ int FractureTest( void )
 	RUN_SUBTEST( FractureConvertPreservesGravityScale );
 	RUN_SUBTEST( FractureConvertCompound );
 	RUN_SUBTEST( FractureFrozen );
+	RUN_SUBTEST( FractureKeptCarves );
+	RUN_SUBTEST( FractureKeptBreaks );
+	RUN_SUBTEST( FractureKeptJoints );
+	RUN_SUBTEST( FractureKeptEdits );
+	RUN_SUBTEST( FractureKeptEmptied );
 	return 0;
 }

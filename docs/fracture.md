@@ -211,6 +211,40 @@ hit events, so they also show up in `b3World_GetContactEvents`.
 - `b3World_GetFractureStats` gives body, voxel and debris counts, plus the last
   step's impacts, crushes and splits.
 - `b3World_RemoveVoxelBodyFracture` freezes a body so it no longer takes damage.
+- `b3World_GetFractureRemovals` lists the cells that left kept bodies (see below).
+
+## Keeping your own bodies
+
+`b3World_MakeVoxelBodyFracture` normally replaces the body with destructible
+bodies of its own. An application that mirrors its bodies elsewhere, such as a
+game whose blocks are the real state, can keep the body instead:
+
+```c
+b3FractureDef def = b3DefaultFractureDef();
+def.keepBody = true;
+b3World_MakeVoxelBodyFracture( worldId, shipBody, b3GetFractureMaterial( b3_fractureStone ), &def );
+```
+
+The body must have exactly one shape, a voxel shape whose voxel size matches the
+fracture world. The application keeps owning the body, the shape and its voxel
+data, including per-cell geometry, mass and joints. The body takes damage like
+any destructible body, with these differences:
+
+- Crushed cells are carved out of its voxel shape in place.
+- Parts that break off do not become bodies. `b3World_GetFractureRemovals` lists
+  them after the step, with the crushed cells. Each removal gives its cells in the
+  voxel shape's coordinates, whether it `detached` (broke off in one piece) or was
+  destroyed, and its centre and velocity. The application decides what they
+  become.
+- The fracture system never destroys or retypes the body. When nothing of it is
+  left, it is released. Its voxel shape keeps one cell, because a voxel shape is
+  never empty.
+- Edits the application makes to the shape (`b3VoxelShape_AddCells`,
+  `b3VoxelShape_RemoveCells`) must be passed on with
+  `b3World_UpdateFractureVoxels`. Removed cells take their damage with them, and
+  added cells start undamaged.
+- `b3World_RemoveVoxelBodyFracture` releases the body: the fracture system forgets
+  it and its damage. Call it before destroying the body or its voxel shape.
 
 ## Cost
 
