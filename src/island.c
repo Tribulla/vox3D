@@ -407,14 +407,14 @@ void b3SplitIsland( b3World* world, int baseId )
 	b3JointLink* baseJoints = baseIsland->joints.data;
 	int baseJointCapacity = baseIsland->joints.capacity;
 
-	b3Stack* alloc = &world->stack;
-
-	// No lock is needed because I ensure the allocator is not used while this task is active.
-	// Allocate contactCounts and jointCounts before ranks so ranks can be freed first (LIFO arena).
-	int* parents = b3StackAlloc( alloc, baseBodyCount * sizeof( int ), "parents" );
-	int* contactCounts = b3StackAlloc( alloc, baseBodyCount * sizeof( int ), "contact counts" );
-	int* jointCounts = b3StackAlloc( alloc, baseBodyCount * sizeof( int ), "joint counts" );
-	int* ranks = b3StackAlloc( alloc, baseBodyCount * sizeof( int ), "ranks" );
+	// This runs as a task alongside the constraint solve, and the solve uses world->stack (powered articulation
+	// marking, the direct powered-joint solver). Sharing that LIFO allocator across threads corrupts it, so the
+	// split uses its own heap memory. It runs at most once per step.
+	int bodyBytes = baseBodyCount * (int)sizeof( int );
+	int* parents = b3Alloc( bodyBytes );
+	int* contactCounts = b3Alloc( bodyBytes );
+	int* jointCounts = b3Alloc( bodyBytes );
+	int* ranks = b3Alloc( bodyBytes );
 	for ( int i = 0; i < baseBodyCount; ++i )
 	{
 		parents[i] = i;
@@ -484,7 +484,7 @@ void b3SplitIsland( b3World* world, int baseId )
 	}
 
 	// Done with ranks
-	b3StackFree( alloc, ranks );
+	b3Free( ranks, bodyBytes );
 	ranks = NULL;
 
 	// Flatten all parent indices and count connected components.
@@ -502,9 +502,9 @@ void b3SplitIsland( b3World* world, int baseId )
 	if ( componentCount == 1 )
 	{
 		baseIsland->constraintRemoveCount = 0;
-		b3StackFree( alloc, jointCounts );
-		b3StackFree( alloc, contactCounts );
-		b3StackFree( alloc, parents );
+		b3Free( jointCounts, bodyBytes );
+		b3Free( contactCounts, bodyBytes );
+		b3Free( parents, bodyBytes );
 		return;
 	}
 
@@ -525,15 +525,16 @@ void b3SplitIsland( b3World* world, int baseId )
 	baseIsland = NULL;
 
 	// Map from body index to new island index. Only set for root bodies.
-	int* rootMap = b3StackAlloc( alloc, baseBodyCount * sizeof( int ), "root map" );
+	int* rootMap = b3Alloc( bodyBytes );
 	for ( int i = 0; i < baseBodyCount; ++i )
 	{
 		rootMap[i] = B3_NULL_INDEX;
 	}
 
-	int* componentBodyCounts = b3StackAlloc( alloc, componentCount * sizeof( int ), "component body counts" );
-	int* componentContactCounts = b3StackAlloc( alloc, componentCount * sizeof( int ), "component contact counts" );
-	int* componentJointCounts = b3StackAlloc( alloc, componentCount * sizeof( int ), "component joint counts" );
+	int componentBytes = componentCount * (int)sizeof( int );
+	int* componentBodyCounts = b3Alloc( componentBytes );
+	int* componentContactCounts = b3Alloc( componentBytes );
+	int* componentJointCounts = b3Alloc( componentBytes );
 	int islandCount = 0;
 
 	// Find the root body for each body and create islands as needed.
@@ -556,7 +557,7 @@ void b3SplitIsland( b3World* world, int baseId )
 	B3_ASSERT( islandCount == componentCount );
 
 	// Map from new island index to island id
-	int* islandIds = b3StackAlloc( alloc, islandCount * sizeof( int ), "island ids" );
+	int* islandIds = b3Alloc( componentBytes );
 
 	// Create new islands and reserve body/contact/joint arrays
 	for ( int i = 0; i < islandCount; ++i )
@@ -637,15 +638,14 @@ void b3SplitIsland( b3World* world, int baseId )
 	b3Free( baseContacts, baseContactCapacity * sizeof( b3ContactLink ) );
 	b3Free( baseJoints, baseJointCapacity * sizeof( b3JointLink ) );
 
-	// Free arena items in LIFO order
-	b3StackFree( alloc, islandIds );
-	b3StackFree( alloc, componentJointCounts );
-	b3StackFree( alloc, componentContactCounts );
-	b3StackFree( alloc, componentBodyCounts );
-	b3StackFree( alloc, rootMap );
-	b3StackFree( alloc, jointCounts );
-	b3StackFree( alloc, contactCounts );
-	b3StackFree( alloc, parents );
+	b3Free( islandIds, componentBytes );
+	b3Free( componentJointCounts, componentBytes );
+	b3Free( componentContactCounts, componentBytes );
+	b3Free( componentBodyCounts, componentBytes );
+	b3Free( rootMap, bodyBytes );
+	b3Free( jointCounts, bodyBytes );
+	b3Free( contactCounts, bodyBytes );
+	b3Free( parents, bodyBytes );
 }
 
 // Split an island because some contacts and/or joints have been removed.
@@ -653,8 +653,9 @@ void b3SplitIsland( b3World* world, int baseId )
 // touches a lot of memory, so it can be slow.
 // Note: contacts/joints connected to static bodies must belong to an island but don't affect island connectivity
 // Note: static bodies are never in an island
-// Note: this task interacts with some allocators without locks under the assumption that no other tasks
-// are interacting with these data structures.
+// Note: this task modifies the world island array and island indices without locks, under the assumption that no
+// other task touches them. Its scratch memory comes from the heap, not world->stack, because the solve uses
+// world->stack at the same time.
 void b3SplitIslandTask( void* context )
 {
 	b3TracyCZoneNC( split, "Split Island", b3_colorOlive, true );

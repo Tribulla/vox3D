@@ -3,10 +3,9 @@
 **A real-time voxel destruction physics engine.**
 
 Vox3D is a fork of Erin Catto's [Box3D](https://github.com/erincatto/box3d)
-specialized for **voxel structures**: it adds a built-in
-structural-stress and fracture engine so voxel walls, towers, and machines bend,
-crack, and shatter under load and impact — on top of Box3D's proven soft-step
-rigid-body solver.
+specialized for **voxel structures**: it adds a built-in impact damage and
+fracture engine so voxel walls, towers, and machines crack, crumble, and shatter
+when something hits them — on top of Box3D's proven soft-step rigid-body solver.
 
 ## What makes it "Vox3D"
 
@@ -14,36 +13,48 @@ Standard Box3D treats geometry as convex hulls, capsules, spheres, meshes, and
 height fields. Vox3D adds a first-class notion of a **voxel lattice** — a body
 made of unit cells on a grid — and reasons about it two ways:
 
-- **Structurally** — a per-frame section-stress analysis over the lattice finds
-  where a structure is overloaded and severs the bonds that fail, so cracks
-  emerge from the actual load path instead of pre-authored seams.
+- **Damage** — every hard contact deposits its impact energy into the struck
+  body: material near the hit is crushed, damage spreads and accumulates further
+  out, and cracks run along material grains, so the break pattern comes from the
+  actual hit instead of pre-authored seams.
 - **Physically** — voxel bodies collide, stack, and break into independent rigid
   pieces, with the renderer instancing thousands of voxel cubes efficiently.
 
 ## Features
 
-### Voxel stress + fracture (the core of Vox3D)
+### Voxel impact damage + fracture (the core of Vox3D)
 
 Public API in [`include/box3d/fracture.h`](include/box3d/fracture.h), implemented
-in [`src/fracture.c`](src/fracture.c).
+in [`src/fracture.c`](src/fracture.c). See [`docs/fracture.md`](docs/fracture.md)
+for the model and tuning.
 
 - **Voxel bodies** built from a set of lattice cells (`b3World_CreateFractureVoxels`,
-  `b3World_CreateFractureBox`) with a configurable cell size.
+  `b3World_CreateFractureBox`) with a configurable cell size, plus convex bodies
+  pre-sliced into Voronoi chunks (`b3World_CreateFractureConvex`,
+  `b3World_MakeBodyFracture`).
+- **Impact-based, not stress-based.** Damage comes only from collisions, measured
+  as impact energy (½ · impulse · approach speed). Structures never break under
+  their own weight.
+- **Craters, accumulated damage, and cracks.** A hit crushes a crater whose volume
+  grows with its energy, adds damage further out so repeated hits wear a structure
+  down, and cracks damaged material along grain boundaries. Anything that loses
+  its connection becomes a new rigid body; crushed voxels become chips or dust. A
+  small body that slams into something breaks into fragments instead of vanishing.
+- **Destructible terrain.** Anchor the bottom layer of a voxel ground and it stays
+  one static body that craters in place, while chunks knocked loose fall out as
+  dynamic bodies.
 - **Six built-in materials** — concrete, brick, stone, wood, glass, metal — each
-  with density, strength, compressive factor, friction, and restitution.
-- **Emergent fracturing.** A quasi-static section-stress solver (with d'Alembert
-  inertial relief so tumbling bodies don't read as overloaded) drives
-  self-weight bending failure; a separate impact path knocks loose a crater and
-  severs boundary bonds on hard hits. Failed pieces split via connected-component
-  analysis into new independent bodies.
+  with toughness, brittleness, and a grain shape (brick courses, wood splinters,
+  glass shards).
+- **Projectiles pay per voxel** — during the step, a fast impactor crushes the
+  voxels in its path while it can afford them and keeps the energy it did not
+  spend, so it punches through one wall and carries on into the next.
+- **Cheap.** Impacts come from the solver's hit-event flags, so resting structures
+  cost nothing. Craters are carved out of the existing voxel shape in place, and a
+  lockstep flood fill only walks the parts that actually break off.
 - **Anchors** for fixing parts of a structure in place (`b3FractureAnchorFcn`).
-- **Greedy-meshed collision** — solid runs of voxels can merge into fewer, larger
-  box colliders (`def.merge`) to cut shape/broadphase/contact count.
-- **Stress heatmap** and material/fragment colouring (`b3World_ApplyFractureColors`),
-  and per-stage profiling (contact gather / analysis / sever / debris).
-- **Tunable** through `b3FractureTuning`: strength scale, impact thresholds,
-  minimum fragment size, debris caps, analysis stride, and parallel analysis
-  (the contact gather and stress analysis parallelize across pieces).
+- **Events and damage queries** (`b3World_GetFractureEvents`, `b3World_GetFractureDamage`),
+  material/fragment colouring, and per-stage profiling (gather / damage / split / debris).
 
 ### Voxel collision shape — *in development*
 
@@ -60,13 +71,14 @@ the next phases.
 A voxel-only demo suite (~28 samples + a recording replay viewer), built with
 sokol (D3D11 / Metal / OpenGL 4.5) and Dear ImGui, in four categories:
 
-- **Voxel** — Sandbox, Materials, Shapes, Solid vs Shell, Anchors, Castle
-- **Stress** — Cantilever, Tower, Bridge Span, Arch, Beam Snap, Overload, Jenga, Silo
+- **Voxel** — Sandbox, Materials, Shapes, Solid vs Hollow, Anchors, Castle
+- **Damage** — Materials, Wear Down, Penetration, Drop Test, Tower Topple, Cantilever, Arch, Jenga, Silo, Voxel Terrain
 - **Impact** — Wall Smash, Bullet Holes, Demolition, Crate Smash, Crush, Dominoes, Colonnade, Cratering
-- **Benchmark** — Voxel Wall (Large), Voxel Rain, Collapse Storm, Stride Sweep, Parallel Analysis, Debris Storm
+- **Benchmark** — Voxel Wall (Large), Voxel Rain, Collapse Storm, Idle City, Barrage, Debris Storm
 
-Every demo exposes the fracture tuning live, a stress/material/fragment colour
-toggle, and a HUD profiler. Fire projectiles with **Space** or **Shift+Left-click**.
+Every demo exposes the fracture tuning live, a material/fragment colour toggle
+(**V**), a per-voxel damage heat overlay (**N**), and a HUD profiler. Fire
+projectiles with **Space** or **Shift+Left-click**.
 
 ### Inherited from Box3D
 
@@ -86,8 +98,8 @@ b3WorldDef wd = b3DefaultWorldDef();
 wd.gravity = ( b3Vec3 ){ 0.0f, -9.81f, 0.0f };
 b3WorldId world = b3CreateWorld( &wd );
 
-// Enable the voxel stress + fracture subsystem: 1-unit cells, ground plane at y = 0.
-b3World_EnableFracture( world, 1.0f, 0.0f );
+// Enable impact damage and fracture with 1-unit cells.
+b3World_EnableFracture( world, 1.0f );
 
 // Build a wall out of concrete voxels on the integer lattice.
 b3Vec3i cells[40 * 20];
@@ -100,7 +112,15 @@ b3FractureDef def = b3DefaultFractureDef();
 b3World_CreateFractureVoxels( world, cells, count, b3GetFractureMaterial( b3_fractureConcrete ), &def );
 
 for ( int i = 0; i < 300; ++i )
-    b3World_Step( world, 1.0f / 60.0f, 4 ); // the wall settles, stresses, and can fracture on impact
+{
+    b3World_Step( world, 1.0f / 60.0f, 4 ); // the wall stands until something hits it
+
+    b3FractureEvents events = b3World_GetFractureEvents( world );
+    for ( int k = 0; k < events.count; ++k )
+    {
+        // play a sound or spawn dust at events.events[k].point, scaled by .energy
+    }
+}
 ```
 
 See [`docs/hello.md`](docs/hello.md) for the base Box3D hello-world.
@@ -135,29 +155,19 @@ the voxel/fracture suites.
 
 SIMD (SSE2 / Neon) can be disabled with `BOX3D_DISABLE_SIMD`.
 
-## Roadmap
-
-- ✅ Voxel stress + fracture engine, materials, impact/self-weight fracturing.
-- ✅ Instanced voxel-box renderer (one shared unit-cube geometry).
-- ✅ Parallel contact-gather / stress-analysis by default.
-- ✅ `b3_voxelShape` **Phase 1** — data model + spatial query layer + unit tests.
-- ✅ `b3_voxelShape` narrowphase — box-vs-box SAT, voxel-vs-voxel and
-  voxel-vs-convex contact generation, dense-region aggregation, solver wiring.
-- 🔭 Routing fracture bodies onto the voxel shape; broader query/raycast support;
-  finishing the `Box3D` → `Vox3D` rename.
-
 ## Credits and license
 
 Vox3D is a fork of **[Box3D](https://github.com/erincatto/box3d) by Erin Catto**.
-All of the core rigid-body solver, collision, joints, and tooling are
-Erin Catto's work; Vox3D adds the voxel stress/fracture engine and the
-voxel collision shape on top.
+All of the core rigid-body solver, collision, and tooling are
+Erin Catto's work; Vox3D adds the voxel damage/fracture engine, dedicated voxel collision shape based,
+a improved joint solver that is a lot more rigid than the original box3D one and a proper aerodynamics
+system that allows for advanced aerodynamics based vehicles.
 The custom voxel collision shape is made by ThePlasticPotato (also known as tomato or handspoken)
-and comes from the closed source Krunch_AVBD physics engine powering the
+and comes from the closed source Krunch_Konstant physics engine powering the
 valkyrien skies minecraft mod.
 
 Vox3D and Box3D are released under the [MIT license](LICENSE). The voxel collider
-work is being ported from the KRUNCH_AVBD collider which is licensed as ARR.
+work is being ported from the KRUNCH_Konstant collider which is licensed as ARR.
 
 Please star and support upstream Box3D via
 [GitHub Sponsors](https://github.com/sponsors/erincatto).

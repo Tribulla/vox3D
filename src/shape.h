@@ -105,6 +105,10 @@ uint64_t b3GetShapeUserMaterialId( const b3Shape* shape, int childIndex, int tri
 
 b3ShapeProxy b3MakeShapeProxy( const b3Shape* shape );
 b3ShapeProxy b3MakeLocalProxy( const b3ShapeProxy* proxy, b3Transform transform, b3Vec3* buffer );
+
+// Finish an edit made directly on a voxel shape's cell data (b3Voxel_RemoveCells): bounds, mass, contacts and
+// waking. cells are the edited cells.
+void b3FinishVoxelShapeEdit( b3World* world, b3Shape* shape, const b3Vec3i* cells, int count );
 b3AABB b3ComputeProxyAABB( const b3ShapeProxy* proxy );
 
 b3CastOutput b3RayCastShape( const b3Shape* shape, b3Transform transform, const b3RayCastInput* input );

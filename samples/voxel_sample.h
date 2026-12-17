@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gfx/draw.h"
 #include "gfx/keycodes.h"
 #include "imgui.h"
 #include "sample.h"
@@ -259,6 +260,28 @@ static inline void AppendVoxelMoai( std::vector<b3Vec3i>& cells, int ox, int oy,
 }
 
 
+// blue (light damage) -> yellow -> red (about to break)
+static inline Vec4 VoxDamageColor( float damage )
+{
+	float t = damage < 0.0f ? 0.0f : ( damage > 1.0f ? 1.0f : damage );
+	float r, g, b;
+	if ( t < 0.5f )
+	{
+		float u = t / 0.5f;
+		r = 0.15f + 0.85f * u;
+		g = 0.35f + 0.6f * u;
+		b = 0.9f - 0.8f * u;
+	}
+	else
+	{
+		float u = ( t - 0.5f ) / 0.5f;
+		r = 1.0f;
+		g = 0.95f - 0.85f * u;
+		b = 0.1f;
+	}
+	return MakeVec4( r, g, b, 1.0f );
+}
+
 class VoxelSample : public Sample
 {
 public:
@@ -276,15 +299,9 @@ public:
 
 		b3World_SetGravity( m_worldId, { 0.0f, -9.81f, 0.0f } );
 		AddGroundBox( m_groundExtent );
-		b3World_EnableFracture( m_worldId, m_voxel, m_groundY );
-
-		if ( m_stressDefault )
-		{
-			m_colorMode = b3_fractureColorStress;
-		}
-
-		BuildScene();
+		b3World_EnableFracture( m_worldId, m_voxel );
 		b3World_ApplyFractureColors( m_worldId, m_colorMode );
+		BuildScene();
 	}
 
 	virtual void SetupCamera()
@@ -313,23 +330,47 @@ public:
 		Sample::Step();
 		OnStep();
 
-		int bodies = b3World_GetFractureBodyCount( m_worldId );
-		if ( m_colorMode == b3_fractureColorStress || m_colorMode != m_lastColorMode || bodies != m_lastBodyCount )
+		b3FractureStats stats = b3World_GetFractureStats( m_worldId );
+		m_impactsShown = stats.impactCount > 0 ? stats.impactCount : m_impactsShown;
+		m_crushedTotal += stats.crushedCount;
+		m_splitTotal += stats.splitCount;
+
+		if ( m_showDamage )
 		{
-			b3World_ApplyFractureColors( m_worldId, m_colorMode );
+			DrawDamage();
 		}
-		m_lastColorMode = m_colorMode;
-		m_lastBodyCount = bodies;
 
 		b3FractureTuning t = b3World_GetFractureTuning( m_worldId );
-		static const char* modeName[] = { "material", "stress", "fragment" };
-
 		ResetText();
-		DrawTextLine( "pieces %d   voxels %d   peak stress %.2f", bodies, b3World_GetFractureVoxelCount( m_worldId ),
-					  b3World_GetFractureMaxStress( m_worldId ) );
+		DrawTextLine( "bodies %d   voxels %d   debris %d   crushed %d   splits %d", stats.bodyCount, stats.voxelCount,
+					  stats.debrisCount, m_crushedTotal, m_splitTotal );
 		ExtraHud();
-		DrawTextLine( "V: colour (%s)    B: fracture (%s)    Shift+Left: shoot", modeName[(int)m_colorMode],
+		DrawTextLine( "V: colour (%s)    N: damage overlay (%s)    B: fracture (%s)    Shift+Left: shoot",
+					  m_colorMode == b3_fractureColorMaterial ? "material" : "fragment", m_showDamage ? "on" : "off",
 					  t.fractureEnabled ? "on" : "off" );
+	}
+
+	// Paint damaged voxels with a heat colour, slightly oversized so they cover the voxel itself. Only damage
+	// worth seeing (a tenth of the way to crushing) is drawn; the newest comes first, so fresh craters always show.
+	void DrawDamage()
+	{
+		if ( m_damage.size() < 4096 )
+		{
+			m_damage.resize( 4096 );
+		}
+		int n = b3World_GetFractureDamage( m_worldId, 0.1f, m_damage.data(), (int)m_damage.size() );
+		while ( n == (int)m_damage.size() && m_damage.size() < 32768 )
+		{
+			// full: there may be more, so grow and ask again
+			m_damage.resize( 2 * m_damage.size() );
+			n = b3World_GetFractureDamage( m_worldId, 0.1f, m_damage.data(), (int)m_damage.size() );
+		}
+		float s = 1.04f * m_voxel;
+		for ( int i = 0; i < n; ++i )
+		{
+			b3WorldTransform xf = { m_damage[i].center, m_damage[i].rotation };
+			DrawCube( xf, { s, s, s }, VoxDamageColor( m_damage[i].damage ) );
+		}
 	}
 
 	void Keyboard( int key, int action, int ) override
@@ -340,7 +381,12 @@ public:
 		}
 		if ( key == KEY_V )
 		{
-			m_colorMode = (b3FractureColorMode)( ( (int)m_colorMode + 1 ) % 3 );
+			m_colorMode = m_colorMode == b3_fractureColorMaterial ? b3_fractureColorFragment : b3_fractureColorMaterial;
+			b3World_ApplyFractureColors( m_worldId, m_colorMode );
+		}
+		else if ( key == KEY_N )
+		{
+			m_showDamage = !m_showDamage;
 		}
 		else if ( key == KEY_B )
 		{
@@ -362,22 +408,30 @@ public:
 		if ( ImGui::CollapsingHeader( "Fracture", ImGuiTreeNodeFlags_DefaultOpen ) )
 		{
 			changed |= ImGui::Checkbox( "Fracture enabled", &t.fractureEnabled );
-			changed |= ImGui::Checkbox( "Contact stress", &t.contactStress );
-			changed |= ImGui::Checkbox( "Parallel analysis (needs workers > 1)", &t.parallelAnalysis );
-			changed |= ImGui::SliderFloat( "Strength scale", &t.strengthScale, 0.1f, 5.0f, "%.2f" );
-			changed |= ImGui::SliderFloat( "Crack roughness", &t.fractureRoughness, 0.0f, 4.0f, "%.1f" );
-			changed |= ImGui::SliderFloat( "Contact smoothing", &t.contactSmoothing, 0.02f, 1.0f, "%.2f" );
-			changed |= ImGui::SliderInt( "Analysis stride", &t.analysisStride, 1, 8 );
-			changed |= ImGui::SliderInt( "Hold frames", &t.fractureHoldFrames, 1, 30 );
-			changed |= ImGui::SliderInt( "Max debris (0=unlimited)", &t.maxDebris, 0, 5000 );
+			changed |= ImGui::SliderFloat( "Strength scale", &t.strengthScale, 0.05f, 5.0f, "%.2f",
+										   ImGuiSliderFlags_Logarithmic );
+			changed |= ImGui::SliderFloat( "Impact speed (m/s)", &t.impactSpeed, 1.0f, 20.0f, "%.1f" );
+			changed |= ImGui::SliderFloat( "Max damage radius", &t.maxDamageRadius, 1.0f, 24.0f, "%.0f" );
+			changed |= ImGui::SliderFloat( "Penetration", &t.penetration, 0.0f, 1.0f, "%.2f" );
+			if ( ImGui::IsItemHovered() )
+			{
+				ImGui::SetTooltip( "Share of its leftover energy a projectile keeps after crushing voxels (1 = exact)" );
+			}
 		}
 
-		if ( ImGui::CollapsingHeader( "Impact" ) )
+		if ( ImGui::CollapsingHeader( "Fragments" ) )
 		{
-			changed |= ImGui::SliderFloat( "Settle speed", &t.settleSpeed, 0.5f, 10.0f, "%.1f" );
-			changed |= ImGui::SliderFloat( "Impact speed", &t.impactSpeed, 1.0f, 20.0f, "%.1f" );
-			changed |= ImGui::SliderFloat( "Impact bearing", &t.impactBearing, 0.25f, 3.0f, "%.2f" );
-			changed |= ImGui::SliderInt( "Impact radius", &t.impactRadius, 1, 6 );
+			changed |= ImGui::SliderInt( "Min fragment (voxels)", &t.minFragment, 1, 64 );
+			changed |= ImGui::SliderFloat( "Max crush per hit (fraction of body)", &t.maxCrushFraction, 0.0f, 1.0f,
+										   "%.2f" );
+			changed |= ImGui::SliderFloat( "Rubble fraction (0 = crushed voxels vanish)", &t.debrisFraction, 0.0f,
+										   1.0f, "%.2f" );
+			changed |= ImGui::SliderInt( "Max chips per impact", &t.maxChipsPerImpact, 0, 32 );
+			changed |= ImGui::SliderFloat( "Rubble eject scale", &t.ejectScale, 0.0f, 0.5f, "%.2f" );
+			changed |= ImGui::SliderFloat( "Rubble max eject speed", &t.maxEjectSpeed, 0.0f, 20.0f, "%.1f" );
+			changed |= ImGui::SliderInt( "Split grace (steps)", &t.graceSteps, 0, 60 );
+			changed |= ImGui::SliderInt( "Max debris (0=unlimited)", &t.maxDebris, 0, 5000 );
+			changed |= ImGui::SliderInt( "Debris size (voxels)", &t.debrisVoxels, 1, 64 );
 		}
 
 		if ( changed )
@@ -386,11 +440,13 @@ public:
 		}
 
 		int mode = (int)m_colorMode;
-		const char* modes[] = { "Material", "Stress", "Fragment" };
-		if ( ImGui::Combo( "Colour", &mode, modes, 3 ) )
+		const char* modes[] = { "Material", "Fragment" };
+		if ( ImGui::Combo( "Colour", &mode, modes, 2 ) )
 		{
 			m_colorMode = (b3FractureColorMode)mode;
+			b3World_ApplyFractureColors( m_worldId, m_colorMode );
 		}
+		ImGui::Checkbox( "Damage overlay", &m_showDamage );
 
 		ExtraControls();
 		ImGui::TextDisabled( "Shift+Left click to shoot" );
@@ -400,11 +456,11 @@ public:
 	int AddVoxels( const std::vector<b3Vec3i>& cells, b3FractureMaterial material, const b3FractureDef* def = nullptr )
 	{
 		if ( cells.empty() )
-			return -1;
+			return 0;
 		return b3World_CreateFractureVoxels( m_worldId, cells.data(), (int)cells.size(), material, def );
 	}
 
-	b3BodyId FireBall( b3Vec3 center, b3Vec3 velocity, float radius, uint32_t color, float density = 8.0f )
+	b3BodyId FireBall( b3Vec3 center, b3Vec3 velocity, float radius, uint32_t color, float density = 2000.0f )
 	{
 		b3BodyDef bd = b3DefaultBodyDef();
 		bd.type = b3_dynamicBody;
@@ -417,7 +473,6 @@ public:
 		sd.density = density;
 		sd.baseMaterial.friction = 0.5f;
 		sd.baseMaterial.customColor = color;
-		sd.enableContactEvents = true;
 		b3Sphere sphere = { { 0.0f, 0.0f, 0.0f }, radius };
 		b3CreateSphereShape( body, &sd, &sphere );
 		return body;
@@ -432,8 +487,8 @@ public:
 	{
 		b3Profile p = b3World_GetProfile( m_worldId );
 		b3Counters c = b3World_GetCounters( m_worldId );
-		DrawTextLine( "step %.2f ms | fracture %.2f (gather %.2f  analyze %.2f  sever %.2f  debris %.2f) ms", p.step,
-					  p.fracture, p.fractureGather, p.fractureAnalyze, p.fractureSever, p.fractureDebris );
+		DrawTextLine( "step %.2f ms | fracture %.3f (gather %.3f  damage %.3f  split %.3f  debris %.3f) ms", p.step,
+					  p.fracture, p.fractureGather, p.fractureDamage, p.fractureSplit, p.fractureDebris );
 		DrawTextLine( "bodies %d  shapes %d  contacts %d | workers %d", c.bodyCount, c.shapeCount, c.contactCount,
 					  m_context->workerCount );
 	}
@@ -448,23 +503,23 @@ public:
 
 		b3World_SetGravity( m_worldId, { 0.0f, -9.81f, 0.0f } );
 		AddGroundBox( m_groundExtent );
-		b3World_EnableFracture( m_worldId, m_voxel, m_groundY );
+		b3World_EnableFracture( m_worldId, m_voxel );
 		b3World_SetFractureTuning( m_worldId, t );
+		b3World_ApplyFractureColors( m_worldId, m_colorMode );
+		m_crushedTotal = 0;
+		m_splitTotal = 0;
 
 		BuildScene();
-		b3World_ApplyFractureColors( m_worldId, m_colorMode );
-
-		m_lastColorMode = -1;
-		m_lastBodyCount = -1;
 	}
 
 protected:
 	float m_voxel = 1.0f;
-	float m_groundY = 0.0f;
 	float m_groundExtent = 60.0f;
-	bool m_stressDefault = false; // start in stress-heatmap colour mode
+	bool m_showDamage = false;
 
 	b3FractureColorMode m_colorMode = b3_fractureColorMaterial;
-	int m_lastColorMode = -1;
-	int m_lastBodyCount = -1;
+	std::vector<b3FractureVoxelDamage> m_damage;
+	int m_impactsShown = 0;
+	int m_crushedTotal = 0;
+	int m_splitTotal = 0;
 };

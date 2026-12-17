@@ -62,7 +62,7 @@
 #define b3Array_Reserve( a, n )                                                                                                  \
 	do                                                                                                                           \
 	{                                                                                                                            \
-		if ( ( a ).capacity < n )                                                                                                \
+		if ( ( a ).capacity < ( n ) )                                                                                            \
 		{                                                                                                                        \
 			int oldSize = ( a ).capacity * sizeof( *( a ).data );                                                                \
 			int newSize = ( n ) * sizeof( *( a ).data );                                                                         \

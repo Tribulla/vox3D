@@ -642,8 +642,8 @@ void Sample::DrawMetrics()
 			histories[21][i] = p.sensors;
 			histories[22][i] = p.fracture;
 			histories[23][i] = p.fractureGather;
-			histories[24][i] = p.fractureAnalyze;
-			histories[25][i] = p.fractureSever;
+			histories[24][i] = p.fractureDamage;
+			histories[25][i] = p.fractureSplit;
 			histories[26][i] = p.fractureDebris;
 
 			totals[0] += p.step;
@@ -670,8 +670,8 @@ void Sample::DrawMetrics()
 			totals[21] += p.sensors;
 			totals[22] += p.fracture;
 			totals[23] += p.fractureGather;
-			totals[24] += p.fractureAnalyze;
-			totals[25] += p.fractureSever;
+			totals[24] += p.fractureDamage;
+			totals[25] += p.fractureSplit;
 			totals[26] += p.fractureDebris;
 		}
 
@@ -737,7 +737,7 @@ void Sample::DrawMetrics()
 			{ "transforms", 1, colorDefault },	{ "joint events", 1, colorDefault }, { "hit events", 1, colorDefault },
 			{ "refit BVH", 1, colorDefault },	{ "sleep", 1, colorDefault },		 { "bullets", 1, colorDefault },
 			{ "sensors", 0, colorSensors },		{ "fracture", 0, colorFracture },	 { "gather", 1, colorDefault },
-			{ "analysis", 1, colorDefault },	{ "sever", 1, colorDefault },		 { "debris", 1, colorDefault },
+			{ "damage", 1, colorDefault },		{ "split", 1, colorDefault },		 { "debris", 1, colorDefault },
 		};
 
 		// Derive parent/child links from the indent levels so we can collapse subtrees.

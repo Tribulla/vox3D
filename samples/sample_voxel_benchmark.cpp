@@ -36,7 +36,7 @@ public:
 	void OnKey( int key ) override
 	{
 		if ( key == KEY_SPACE )
-			FireBall( { 0.0f, 12.0f, 40.0f }, { 0.0f, 0.0f, -55.0f }, 3.0f, 0x9090A0, 15.0f );
+			FireBall( { 0.0f, 12.0f, 40.0f }, { 0.0f, 0.0f, -55.0f }, 3.0f, 0x9090A0, 1300.0f );
 	}
 
 	void ExtraHud() override
@@ -64,19 +64,20 @@ public:
 
 	void BuildScene() override
 	{
+		m_spawn = 0;
 	}
 
 	void OnStep() override
 	{
 		int period = m_isDebug ? 12 : 6;
-		int maxBlocks = m_isDebug ? 50 : 110; // keep total voxels under the render cap
+		int maxBlocks = m_isDebug ? 50 : 110;
 		if ( m_spawn < maxBlocks && m_stepCount > 0 && ( m_stepCount % period ) == 0 )
 		{
 			int x = -18 + 4 * ( m_spawn % 10 );
 			int z = -12 + 4 * ( ( m_spawn / 10 ) % 7 );
 			std::vector<b3Vec3i> cells;
 			AppendBox( cells, 3, 3, 3, x, 34, z );
-			static const b3FractureMaterialType mats[] = { b3_fractureConcrete, b3_fractureBrick, b3_fractureStone };
+			static const b3FractureMaterialType mats[] = { b3_fractureConcrete, b3_fractureBrick, b3_fractureGlass };
 			AddVoxels( cells, Material( mats[m_spawn % 3] ) );
 			m_spawn++;
 		}
@@ -85,7 +86,7 @@ public:
 	void ExtraHud() override
 	{
 		HudProfile();
-		DrawTextLine( "raining blocks: %d    (use Max debris to cap the rubble)", m_spawn );
+		DrawTextLine( "raining blocks: %d    (each one chips or shatters on landing)", m_spawn );
 	}
 
 	int m_spawn = 0;
@@ -107,12 +108,6 @@ public:
 
 	void BuildScene() override
 	{
-		b3FractureTuning t = b3World_GetFractureTuning( m_worldId );
-		t.strengthScale = 0.15f; // brittle: cannot hold its own weight
-		t.warmupFrames = 20;
-		t.maxDebris = 2000;
-		b3World_SetFractureTuning( m_worldId, t );
-
 		int w = m_isDebug ? 28 : 44;
 		int h = m_isDebug ? 16 : 26;
 		std::vector<b3Vec3i> cells;
@@ -120,65 +115,72 @@ public:
 		AddVoxels( cells, Material( b3_fractureGlass ) );
 	}
 
+	void OnStep() override
+	{
+		if ( m_stepCount == 30 )
+		{
+			FireBall( { 0.0f, 18.0f, 30.0f }, { 0.0f, 0.0f, -45.0f }, 3.0f, 0x9090A0, 700.0f );
+		}
+	}
+
 	void ExtraHud() override
 	{
 		HudProfile();
-		DrawTextLine( "brittle wall self-collapsing - watch sever/debris ms and the piece count" );
+		DrawTextLine( "glass wall knocked down - watch damage/split ms and the body count" );
 	}
 };
 
-static void BuildBusyField( VoxelSample* s, bool debug )
+// Many resting buildings and nothing hitting them: the fracture step should cost next to nothing.
+class BenchIdleCity : public VoxelSample
 {
-	int nx = debug ? 5 : 9;
-	int nz = debug ? 5 : 9;
-	int layers = debug ? 4 : 6;
-	b3FractureDef def = b3DefaultFractureDef();
-	def.merge = true;
-	for ( int i = 0; i < nx; ++i )
-		for ( int k = 0; k < nz; ++k )
-			for ( int L = 0; L < layers; ++L )
+public:
+	explicit BenchIdleCity( SampleContext* context )
+		: VoxelSample( context )
+	{
+		Boot();
+	}
+
+	void SetupCamera() override
+	{
+		m_camera->SetView( -30.0f, 30.0f, 110.0f, { 0.0f, 8.0f, 0.0f } );
+	}
+
+	void BuildScene() override
+	{
+		int n = m_isDebug ? 3 : 6;
+		static const b3FractureMaterialType mats[] = { b3_fractureConcrete, b3_fractureBrick, b3_fractureStone };
+		for ( int i = 0; i < n; ++i )
+		{
+			for ( int k = 0; k < n; ++k )
 			{
 				std::vector<b3Vec3i> cells;
-				// Offset alternate layers so the stack is unstable and keeps moving.
-				int ox = -nx * 2 + i * 4 + ( L & 1 );
-				int oz = -nz * 2 + k * 4;
-				AppendBox( cells, 3, 3, 3, ox, 1 + L * 4, oz );
-				s->AddVoxels( cells, s->Material( b3_fractureStone ), &def );
+				int h = 10 + 4 * ( ( i * 7 + k * 3 ) % 4 );
+				AppendBoxShell( cells, 8, h, 8, -n * 6 + i * 12, 0, -n * 6 + k * 12, 1 );
+				for ( int y = 4; y < h; y += 4 )
+					AppendBox( cells, 8, 1, 8, -n * 6 + i * 12, y, -n * 6 + k * 12 );
+				AddVoxels( cells, Material( mats[( i + k ) % 3] ) );
 			}
-}
-
-class BenchStrideSweep : public VoxelSample
-{
-public:
-	explicit BenchStrideSweep( SampleContext* context )
-		: VoxelSample( context )
-	{
-		Boot();
+		}
 	}
 
-	void SetupCamera() override
+	void OnKey( int key ) override
 	{
-		m_camera->SetView( -25.0f, 24.0f, 64.0f, { 0.0f, 6.0f, 0.0f } );
-	}
-
-	void BuildScene() override
-	{
-		BuildBusyField( this, m_isDebug );
+		if ( key == KEY_SPACE )
+			FireBall( { 0.0f, 10.0f, 80.0f }, { 0.0f, 0.0f, -70.0f }, 3.0f, 0x9090A0, 540.0f );
 	}
 
 	void ExtraHud() override
 	{
-		b3FractureTuning t = b3World_GetFractureTuning( m_worldId );
 		HudProfile();
-		DrawTextLine( "Analysis stride = %d  ->  watch the analyze ms scale (set Sleep off for a steady read)",
-					  t.analysisStride );
+		DrawTextLine( "resting city - fracture ms stays near zero until something hits    Space: fire" );
 	}
 };
 
-class BenchParallelAnalysis : public VoxelSample
+// A stream of balls into a row of walls: a steady load on the impact pipeline.
+class BenchBarrage : public VoxelSample
 {
 public:
-	explicit BenchParallelAnalysis( SampleContext* context )
+	explicit BenchBarrage( SampleContext* context )
 		: VoxelSample( context )
 	{
 		Boot();
@@ -186,21 +188,45 @@ public:
 
 	void SetupCamera() override
 	{
-		m_camera->SetView( -25.0f, 24.0f, 64.0f, { 0.0f, 6.0f, 0.0f } );
+		m_camera->SetView( -28.0f, 18.0f, 90.0f, { 0.0f, 8.0f, 0.0f } );
 	}
 
 	void BuildScene() override
 	{
-		BuildBusyField( this, m_isDebug );
+		for ( int i = 0; i < 4; ++i )
+		{
+			std::vector<b3Vec3i> cells;
+			AppendBox( cells, 40, 14, 2, -20, 0, -10 + 6 * i );
+			AddVoxels( cells, Material( i % 2 ? b3_fractureBrick : b3_fractureConcrete ) );
+		}
+		m_shot = 0;
+	}
+
+	void OnStep() override
+	{
+		if ( m_stepCount > 20 && ( m_stepCount % m_period ) == 0 )
+		{
+			float x = -16.0f + 8.0f * ( m_shot % 5 );
+			float y = 3.0f + 3.0f * ( ( m_shot / 5 ) % 3 );
+			FireBall( { x, y, 40.0f }, { 0.0f, 0.0f, -60.0f }, 0.8f, 0xE0D060, 3900.0f );
+			m_shot++;
+		}
+	}
+
+	bool ExtraControls() override
+	{
+		ImGui::SliderInt( "Fire period (steps)", &m_period, 1, 30 );
+		return false;
 	}
 
 	void ExtraHud() override
 	{
-		b3FractureTuning t = b3World_GetFractureTuning( m_worldId );
 		HudProfile();
-		DrawTextLine( "Parallel analysis: %s   (needs Solver > Workers > 1, currently %d)",
-					  t.parallelAnalysis ? "on" : "off", m_context->workerCount );
+		DrawTextLine( "shots fired: %d", m_shot );
 	}
+
+	int m_shot = 0;
+	int m_period = 6;
 };
 
 class BenchDebrisStorm : public VoxelSample
@@ -220,8 +246,8 @@ public:
 	void BuildScene() override
 	{
 		b3FractureTuning t = b3World_GetFractureTuning( m_worldId );
-		t.minFragment = 1;	 // let it go all the way to single-voxel dust
-		t.maxDebris = 1200;	 // ... but cap the live count
+		t.debrisFraction = 1.0f; // every crushed voxel becomes rubble
+		t.maxDebris = 1200;		 // ... but cap the live count
 		t.strengthScale = 0.3f;
 		b3World_SetFractureTuning( m_worldId, t );
 
@@ -235,7 +261,7 @@ public:
 	void OnKey( int key ) override
 	{
 		if ( key == KEY_SPACE )
-			FireBall( { 0.0f, 10.0f, 40.0f }, { 0.0f, 0.0f, -60.0f }, 3.5f, 0x9090A0, 18.0f );
+			FireBall( { 0.0f, 10.0f, 40.0f }, { 0.0f, 0.0f, -60.0f }, 3.5f, 0x9090A0, 280.0f );
 	}
 
 	void ExtraHud() override
@@ -256,6 +282,6 @@ public:
 BENCH_SAMPLE( BenchVoxelWall, "Voxel Wall (Large)" );
 BENCH_SAMPLE( BenchVoxelRain, "Voxel Rain" );
 BENCH_SAMPLE( BenchCollapseStorm, "Collapse Storm" );
-BENCH_SAMPLE( BenchStrideSweep, "Stride Sweep" );
-BENCH_SAMPLE( BenchParallelAnalysis, "Parallel Analysis" );
+BENCH_SAMPLE( BenchIdleCity, "Idle City" );
+BENCH_SAMPLE( BenchBarrage, "Barrage" );
 BENCH_SAMPLE( BenchDebrisStorm, "Debris Storm" );

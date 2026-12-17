@@ -1191,6 +1191,16 @@ void b3World_Step( b3WorldId worldId, float timeStep, int subStepCount )
 		world->profile.collide = b3GetMilliseconds( collideTicks );
 	}
 
+	// Fast impactors crush the destructible voxels in their path before the solver sees the contacts, and keep
+	// the energy they did not spend.
+	float fracturePreSolveMs = 0.0f;
+	if ( world->fractureWorld != NULL && timeStep > 0.0f )
+	{
+		uint64_t fractureTicks = b3GetTicks();
+		b3FractureWorld_PreSolve( world, timeStep );
+		fracturePreSolveMs = b3GetMilliseconds( fractureTicks );
+	}
+
 	// Integrate velocities, solve velocity constraints, and integrate positions.
 	if ( timeStep > 0.0f )
 	{
@@ -1232,8 +1242,8 @@ void b3World_Step( b3WorldId worldId, float timeStep, int subStepCount )
 
 	world->profile.fracture = 0.0f;
 	world->profile.fractureGather = 0.0f;
-	world->profile.fractureAnalyze = 0.0f;
-	world->profile.fractureSever = 0.0f;
+	world->profile.fractureDamage = 0.0f;
+	world->profile.fractureSplit = 0.0f;
 	world->profile.fractureDebris = 0.0f;
 	if ( world->fractureWorld != NULL && timeStep > 0.0f )
 	{
@@ -1242,7 +1252,8 @@ void b3World_Step( b3WorldId worldId, float timeStep, int subStepCount )
 		b3FractureWorld_Step( world, timeStep );
 		world->recording = rec;
 
-		world->profile.step += world->profile.fracture;
+		// profile.fracture includes the in-step pass, which profile.step already counts
+		world->profile.step += b3MaxFloat( world->profile.fracture - fracturePreSolveMs, 0.0f );
 	}
 
 	if ( world->recording != NULL )

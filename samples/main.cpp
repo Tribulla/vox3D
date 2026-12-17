@@ -238,7 +238,7 @@ static void OnEvent( const sapp_event* e )
 						else
 						{
 							b3BodyId bodyId = s_context.sample->FocusBody();
-							if ( B3_IS_NON_NULL( bodyId ) )
+							if ( B3_IS_NON_NULL( bodyId ) && b3Body_IsValid( bodyId ) )
 							{
 								cam.Frame( b3Body_ComputeAABB( bodyId ), aspect, 1.5f );
 							}

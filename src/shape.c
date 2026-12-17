@@ -1474,7 +1474,21 @@ static void b3RefreshVoxelShape( b3World* world, b3Shape* shape, const b3Vec3i* 
 		b3BroadPhase_MoveProxy( &world->broadPhase, shape->proxyKey, shape->fatAABB );
 	b3WakeBody( world, body );
 	b3UpdateBodyMassData( world, body );
+
+	// The debug-draw shape caches the cell list; rebuild it on the next draw.
+	if ( shape->userShape != NULL && world->destroyDebugShape != NULL )
+	{
+		world->destroyDebugShape( shape->userShape, world->userDebugShapeContext );
+		shape->userShape = NULL;
+	}
 	world->locked = false;
+}
+
+void b3FinishVoxelShapeEdit( b3World* world, b3Shape* shape, const b3Vec3i* cells, int count )
+{
+	B3_ASSERT( shape->type == b3_voxelShape && world->locked == false );
+	if ( count > 0 )
+		b3RefreshVoxelShape( world, shape, cells, count );
 }
 
 void b3VoxelShape_RemoveCells( b3ShapeId shapeId, const b3Vec3i* cells, int count )

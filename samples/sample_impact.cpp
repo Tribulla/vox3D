@@ -33,7 +33,7 @@ public:
 
 	void Fire()
 	{
-		FireBall( { 0.0f, 5.0f, 26.0f }, { 0.0f, 0.0f, -46.0f }, 2.5f, 0xC0C0C8 );
+		FireBall( { 0.0f, 5.0f, 26.0f }, { 0.0f, 0.0f, -46.0f }, 2.5f, 0xC0C0C8, 800.0f );
 	}
 
 	void OnStep() override
@@ -93,7 +93,7 @@ public:
 			return;
 		float x = -6.0f + 3.0f * ( m_shot % 5 );
 		float y = 4.0f + 2.0f * ( ( m_shot / 5 ) % 4 );
-		FireBall( { x, y, 30.0f }, { 0.0f, 0.0f, -70.0f }, 0.8f, 0xE0D060, 12.0f );
+		FireBall( { x, y, 30.0f }, { 0.0f, 0.0f, -70.0f }, 0.8f, 0xE0D060, 3000.0f );
 		m_shot++;
 	}
 
@@ -134,7 +134,7 @@ public:
 		if ( key != KEY_SPACE )
 			return;
 		float y = 4.0f + 3.0f * ( m_swing % 6 );
-		FireBall( { 0.0f, y, 34.0f }, { 0.0f, 0.0f, -40.0f }, 3.0f, 0x9090A0, 15.0f );
+		FireBall( { 0.0f, y, 34.0f }, { 0.0f, 0.0f, -40.0f }, 3.0f, 0x9090A0, 1500.0f );
 		m_swing++;
 	}
 
@@ -163,10 +163,8 @@ public:
 	void DropCrate( int x )
 	{
 		std::vector<b3Vec3i> cells;
-		AppendBox( cells, 6, 6, 6, x - 3, 18, -3 );
-		b3FractureDef def = b3DefaultFractureDef();
-		def.merge = true; // solid crate
-		AddVoxels( cells, Material( b3_fractureStone ), &def );
+		AppendBox( cells, 6, 6, 6, x - 3, 30, -3 );
+		AddVoxels( cells, Material( b3_fractureStone ) );
 	}
 
 	void BuildScene() override
@@ -217,16 +215,25 @@ public:
 		AppendBox( beam, 16, 2, 5, -8, 10, -2 );
 		AddVoxels( beam, Material( b3_fractureConcrete ) );
 
+		DropCap();
+	}
+
+	void DropCap()
+	{
 		std::vector<b3Vec3i> cap;
-		AppendBox( cap, 14, 6, 5, -7, 12, -2 );
-		b3FractureDef def = b3DefaultFractureDef();
-		def.merge = true; // one heavy solid block
-		AddVoxels( cap, Material( b3_fractureMetal ), &def );
+		AppendBox( cap, 14, 6, 5, -7, 30, -2 );
+		AddVoxels( cap, Material( b3_fractureMetal ) );
+	}
+
+	void OnKey( int key ) override
+	{
+		if ( key == KEY_SPACE )
+			DropCap();
 	}
 
 	void ExtraHud() override
 	{
-		DrawTextLine( "the metal cap's weight overloads and crushes the pillars" );
+		DrawTextLine( "a metal cap falls onto the beam and crushes it into the pillars    Space: drop another" );
 	}
 };
 
@@ -258,7 +265,7 @@ public:
 
 	void Topple()
 	{
-		FireBall( { 0.0f, 9.0f, (float)m_firstZ - 12.0f }, { 0.0f, -1.0f, 26.0f }, 1.6f, 0xE0D060, 6.0f );
+		FireBall( { 0.0f, 9.0f, (float)m_firstZ - 12.0f }, { 0.0f, -1.0f, 26.0f }, 1.6f, 0xE0D060, 400.0f );
 	}
 
 	void OnStep() override
@@ -321,7 +328,7 @@ public:
 		if ( key != KEY_SPACE )
 			return;
 		float x = -12.0f + 6.0f * ( m_shot % 5 );
-		FireBall( { x, 5.0f, 26.0f }, { 0.0f, 0.0f, -55.0f }, 2.0f, 0x9090A0, 12.0f );
+		FireBall( { x, 5.0f, 26.0f }, { 0.0f, 0.0f, -55.0f }, 2.0f, 0x9090A0, 3000.0f );
 		m_shot++;
 	}
 
@@ -360,7 +367,7 @@ public:
 		if ( key != KEY_SPACE )
 			return;
 		float x = -10.0f + 5.0f * ( m_shot % 5 ), z = -8.0f + 4.0f * ( ( m_shot / 5 ) % 5 );
-		FireBall( { x, 22.0f, z }, { 0.0f, -60.0f, 0.0f }, 1.8f, 0xE0D060, 14.0f );
+		FireBall( { x, 22.0f, z }, { 0.0f, -60.0f, 0.0f }, 1.8f, 0xE0D060, 1400.0f );
 		m_shot++;
 	}
 
@@ -382,7 +389,7 @@ public:
 IMPACT_SAMPLE( ImpactWallSmash, "Wall Smash" );
 IMPACT_SAMPLE( ImpactBulletHoles, "Bullet Holes" );
 IMPACT_SAMPLE( ImpactDemolition, "Demolition" );
-IMPACT_SAMPLE( ImpactCrateSmash, "Crate Smash (solid)" );
+IMPACT_SAMPLE( ImpactCrateSmash, "Crate Smash" );
 IMPACT_SAMPLE( ImpactCrush, "Crush" );
 IMPACT_SAMPLE( ImpactDominoes, "Dominoes" );
 IMPACT_SAMPLE( ImpactColonnade, "Colonnade" );

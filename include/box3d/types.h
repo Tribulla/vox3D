@@ -615,8 +615,8 @@ typedef struct b3Profile
 	float aerodynamics;
 	float fracture;
 	float fractureGather;
-	float fractureAnalyze;
-	float fractureSever;
+	float fractureDamage;
+	float fractureSplit;
 	float fractureDebris;
 } b3Profile;
 

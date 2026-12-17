@@ -142,20 +142,19 @@ public:
 	{
 		std::vector<b3Vec3i> cells;
 
-		b3FractureDef solid = b3DefaultFractureDef();
-		solid.merge = true;
 		AppendBox( cells, 6, 12, 6, -12, 0, -3 );
-		AddVoxels( cells, Material( b3_fractureConcrete ), &solid );
+		AddVoxels( cells, Material( b3_fractureConcrete ) );
 
 		cells.clear();
-		AppendBox( cells, 6, 12, 6, 6, 0, -3 );
-		AddVoxels( cells, Material( b3_fractureConcrete ) ); // per-voxel (non-merged)
+		AppendBoxShell( cells, 6, 12, 6, 6, 0, -3, 1 );
+		AddVoxels( cells, Material( b3_fractureConcrete ) );
 	}
 
 	void ExtraHud() override
 	{
 		b3Counters c = b3World_GetCounters( m_worldId );
-		DrawTextLine( "left: merged solid    right: per-voxel shell    world shapes = %d", c.shapeCount );
+		DrawTextLine( "left: solid block    right: hollow shell (breaks through sooner)    world shapes = %d",
+					  c.shapeCount );
 	}
 };
 
@@ -237,6 +236,6 @@ public:
 VOXEL_SAMPLE( VoxelSandbox, "Sandbox" );
 VOXEL_SAMPLE( VoxelMaterials, "Materials" );
 VOXEL_SAMPLE( VoxelShapes, "Shapes" );
-VOXEL_SAMPLE( VoxelSolidVsShell, "Solid vs Shell" );
+VOXEL_SAMPLE( VoxelSolidVsShell, "Solid vs Hollow" );
 VOXEL_SAMPLE( VoxelAnchors, "Anchors" );
 VOXEL_SAMPLE( VoxelCastle, "Castle" );

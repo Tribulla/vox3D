@@ -169,7 +169,7 @@ set(SAMPLE_FILES
     sample_lift.cpp
 
     sample_voxel.cpp
-    sample_stress.cpp
+    sample_damage.cpp
     sample_impact.cpp
     sample_voxel_benchmark.cpp
     sample_voxel_collision.cpp

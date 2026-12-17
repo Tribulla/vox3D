@@ -702,15 +702,6 @@ bool b3Voxel_RemoveCells( b3VoxelData* v, const b3Vec3i* cells, int count )
 			continue;
 		chunk->solid[li] = 0;
 		if ( chunk->geometry ) chunk->geometry[li] = 0;
-		for ( int k = 0; k < chunk->occupiedCount; ++k )
-		{
-			b3Vec3i c = chunk->occupied[k];
-			if ( c.x == local.x && c.y == local.y && c.z == local.z )
-			{
-				chunk->occupied[k] = chunk->occupied[--chunk->occupiedCount];
-				break;
-			}
-		}
 		--v->cellCount;
 		dirty[ci] = true;
 		changed = true;
@@ -727,6 +718,15 @@ bool b3Voxel_RemoveCells( b3VoxelData* v, const b3Vec3i* cells, int count )
 			b3VoxelChunk* chunk = v->chunks + ci;
 			if ( dirty[ci] )
 			{
+				int kept = 0;
+				for ( int k = 0; k < chunk->occupiedCount; ++k )
+				{
+					b3Vec3i lc = chunk->occupied[k];
+					if ( chunk->solid[b3Voxel_localIndex( lc.x, lc.y, lc.z )] )
+						chunk->occupied[kept++] = lc;
+				}
+				chunk->occupiedCount = kept;
+
 				chunk->solidBounds = (b3AABB){ { FLT_MAX, FLT_MAX, FLT_MAX }, { -FLT_MAX, -FLT_MAX, -FLT_MAX } };
 				b3Vec3i cp = b3Voxel_unpackChunk( v->slots[s].key );
 				for ( int k = 0; k < chunk->occupiedCount; ++k )
